@@ -1,19 +1,217 @@
+
 from flask import Flask, jsonify
 import os
+import json
 import urllib.request
 import urllib.parse
-import json
 
 app = Flask(__name__)
 
+HTML = r"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MarketXInsight AI</title>
+<style>
+:root {
+ --bg:#090D0C; --panel:#111816; --card:#151E1A;
+ --border:#26352D; --green:#83C995; --green2:#42A86A;
+ --red:#E47777; --text:#EDF3EE; --muted:#91A198;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+ font-family:Inter,Segoe UI,Arial,sans-serif}
+.layout{display:flex;min-height:100vh}
+.sidebar{width:245px;background:#0D1311;border-right:1px solid var(--border);
+ padding:25px 17px;position:fixed;top:0;bottom:0}
+.logo{font-size:19px;font-weight:800;letter-spacing:1px}
+.logo span{color:var(--green)}
+.sub{font-size:10px;color:var(--muted);letter-spacing:2px;margin-top:7px}
+.section{font-size:10px;color:#718078;margin:30px 10px 12px;letter-spacing:2px}
+.nav{padding:12px 13px;margin:5px 0;border-radius:9px;color:#AAB8AF;
+ cursor:pointer;font-size:13px;transition:.2s}
+.nav:hover,.nav.active{background:#1B2B22;color:var(--green)}
+.nav.active{border-left:3px solid var(--green)}
+.sidebar-bottom{position:absolute;bottom:25px;left:20px;right:20px;
+ color:var(--muted);font-size:11px;line-height:1.8}
+.main{margin-left:245px;width:calc(100% - 245px);padding:27px 34px}
+.top{display:flex;justify-content:space-between;align-items:center;
+ border-bottom:1px solid var(--border);padding-bottom:20px}
+.eyebrow{font-size:10px;color:var(--green);letter-spacing:2px}
+h1{font-size:26px;margin:9px 0 5px}
+.muted{color:var(--muted);font-size:12px}
+.status{border:1px solid #31543D;border-radius:30px;padding:8px 13px;
+ color:var(--green);font-size:11px;background:#14241A}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:23px}
+.card{background:linear-gradient(145deg,#17211B,#111815);
+ border:1px solid var(--border);border-radius:13px;padding:18px}
+.card-label{font-size:11px;color:var(--muted)}
+.card-value{font-size:22px;font-weight:700;margin:13px 0 7px}
+.small{font-size:10px;color:var(--muted)}
+.green{color:var(--green)} .red{color:var(--red)}
+.section-title{font-size:16px;margin:28px 0 13px}
+.content-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:15px}
+.chart{height:210px;display:flex;align-items:center;justify-content:center;
+ background:repeating-linear-gradient(0deg,transparent,transparent 39px,#26332c 40px),
+ repeating-linear-gradient(90deg,transparent,transparent 59px,#26332c 60px);
+ border-radius:9px;color:var(--muted);font-size:12px;text-align:center}
+.row{display:flex;justify-content:space-between;align-items:center;
+ padding:13px 0;border-bottom:1px solid #26332D;font-size:12px}
+.pill{font-size:10px;border-radius:20px;padding:5px 9px;
+ background:#1C3023;color:var(--green)}
+.redpill{background:#352020;color:var(--red)}
+button{background:#263D2D;color:#B8E7C1;border:1px solid #456A4D;
+ padding:10px 15px;border-radius:8px;cursor:pointer;font-size:11px}
+button:hover{background:#34563C}
+.page{display:none}.page.active{display:block}
+.table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:13px 8px;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:500}
+.footer{margin-top:35px;color:#637269;font-size:10px;text-align:center}
+@media(max-width:900px){
+ .sidebar{width:70px;padding:20px 8px}
+ .logo{font-size:11px;overflow:hidden}.sub,.section,.nav span,.sidebar-bottom{display:none}
+ .nav{text-align:center;font-size:17px;padding:14px 5px}
+ .main{margin-left:70px;width:calc(100% - 70px);padding:20px 14px}
+ .grid{grid-template-columns:repeat(2,1fr)}
+ .content-grid{grid-template-columns:1fr}
+}
+@media(max-width:480px){h1{font-size:20px}.grid{gap:8px}.card{padding:12px}}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+ <div class="logo">MARKET<span>X</span>INSIGHT</div>
+ <div class="sub">AI INTELLIGENCE TERMINAL</div>
+ <div class="section">WORKSPACE</div>
+ <div class="nav active" onclick="showPage('overview',this)">◈ <span>Overview</span></div>
+ <div class="nav" onclick="showPage('market',this)">▥ <span>Market Monitor</span></div>
+ <div class="nav" onclick="showPage('fo',this)">⌁ <span>F&O Intelligence</span></div>
+ <div class="nav" onclick="showPage('research',this)">✧ <span>AI Research</span></div>
+ <div class="section">MANAGEMENT</div>
+ <div class="nav" onclick="showPage('alerts',this)">◉ <span>Telegram Alerts</span></div>
+ <div class="nav" onclick="showPage('portfolio',this)">▤ <span>Portfolio</span></div>
+ <div class="sidebar-bottom">SYSTEM VERSION 1.0<br>MarketXInsight AI<br>Manual Trading Only</div>
+</aside>
+
+<main class="main">
+<header class="top">
+ <div>
+  <div class="eyebrow">MARKET INTELLIGENCE / INDIA</div>
+  <h1 id="pageTitle">Operations Overview</h1>
+  <div class="muted">Your intelligent market research workspace</div>
+ </div>
+ <div class="status">● DEMO MODE</div>
+</header>
+
+<section class="page active" id="overview">
+ <div class="grid">
+  <div class="card"><div class="card-label">NIFTY 50</div><div class="card-value">—</div><div class="small">Live feed not connected</div></div>
+  <div class="card"><div class="card-label">BANK NIFTY</div><div class="card-value">—</div><div class="small">Live feed not connected</div></div>
+  <div class="card"><div class="card-label">SENSEX</div><div class="card-value">—</div><div class="small">Live feed not connected</div></div>
+  <div class="card"><div class="card-label">F&O STATUS</div><div class="card-value">—</div><div class="small">Awaiting data connection</div></div>
+ </div>
+ <div class="content-grid">
+  <div class="card">
+   <div class="section-title" style="margin-top:0">Market Performance</div>
+   <div class="chart">Market chart will appear after data integration</div>
+   <div class="row"><span>Bullish signal</span><span class="pill">GREEN</span></div>
+   <div class="row"><span>Bearish signal</span><span class="pill redpill">RED</span></div>
+  </div>
+  <div class="card">
+   <div class="section-title" style="margin-top:0">System Intelligence</div>
+   <div class="row"><span>Dashboard</span><span class="pill">ONLINE</span></div>
+   <div class="row"><span>Market Data</span><span class="redpill pill">NOT CONNECTED</span></div>
+   <div class="row"><span>Telegram</span><span class="pill">TESTED</span></div>
+   <div class="row"><span>AI Analysis Engine</span><span class="pill">PENDING</span></div>
+  </div>
+ </div>
+ <div class="card" style="margin-top:15px">
+  <div class="section-title" style="margin-top:0">Research & Intelligence Feed</div>
+  <div class="muted">No market research generated yet. Connect verified market data before enabling analysis.</div>
+ </div>
+</section>
+
+<section class="page" id="market">
+ <div class="grid">
+  <div class="card"><div class="card-label">NIFTY 50</div><div class="card-value">—</div><div class="small">Awaiting feed</div></div>
+  <div class="card"><div class="card-label">BANK NIFTY</div><div class="card-value">—</div><div class="small">Awaiting feed</div></div>
+  <div class="card"><div class="card-label">SENSEX</div><div class="card-value">—</div><div class="small">Awaiting feed</div></div>
+  <div class="card"><div class="card-label">MARKET BREADTH</div><div class="card-value">—</div><div class="small">Awaiting feed</div></div>
+ </div>
+ <div class="card" style="margin-top:18px"><div class="section-title">Market Data Monitor</div><div class="chart">Live chart integration pending</div></div>
+</section>
+
+<section class="page" id="fo">
+ <div class="grid">
+  <div class="card"><div class="card-label">PCR</div><div class="card-value">—</div><div class="small">Not available</div></div>
+  <div class="card"><div class="card-label">MAX PAIN</div><div class="card-value">—</div><div class="small">Not available</div></div>
+  <div class="card"><div class="card-label">IMPLIED VOLATILITY</div><div class="card-value">—</div><div class="small">Not available</div></div>
+  <div class="card"><div class="card-label">OPEN INTEREST</div><div class="card-value">—</div><div class="small">Not available</div></div>
+ </div>
+ <div class="card" style="margin-top:18px"><div class="section-title">F&O Strategy Engine</div><p class="muted">Bull Put Spread / Bear Call Spread analysis will be enabled after verified option-chain data integration.</p><span class="pill">HEDGED STRATEGIES ONLY</span></div>
+</section>
+
+<section class="page" id="research">
+ <div class="card">
+  <div class="section-title" style="margin-top:0">AI Research Engine</div>
+  <div class="row"><span>Technical Analysis</span><span class="pill">PLANNED</span></div>
+  <div class="row"><span>Fundamental Research</span><span class="pill">PLANNED</span></div>
+  <div class="row"><span>IPO Analysis</span><span class="pill">PLANNED</span></div>
+  <div class="row"><span>Mutual Funds & ETFs</span><span class="pill">PLANNED</span></div>
+  <div class="row"><span>Bonds & NCDs</span><span class="pill">PLANNED</span></div>
+ </div>
+</section>
+
+<section class="page" id="alerts">
+ <div class="card">
+  <div class="section-title" style="margin-top:0">Telegram Alert Centre</div>
+  <p class="muted">Send a test message to your connected Telegram chat.</p>
+  <button onclick="testTelegram(this)">Send Telegram Test</button>
+  <p class="small" id="telegramResult">No new test sent.</p>
+ </div>
+</section>
+
+<section class="page" id="portfolio">
+ <div class="card">
+  <div class="section-title" style="margin-top:0">Portfolio Workspace</div>
+  <p class="muted">Portfolio holdings and performance tracking will be added in a later module.</p>
+ </div>
+</section>
+
+<div class="footer">MARKETXINSIGHT AI · RESEARCH & ANALYTICS WORKSPACE · MANUAL EXECUTION ONLY</div>
+</main>
+</div>
+<script>
+function showPage(id,el){
+ document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+ document.getElementById(id).classList.add('active');
+ document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
+ el.classList.add('active');
+ const names={overview:'Operations Overview',market:'Market Monitor',fo:'F&O Intelligence',research:'AI Research Engine',alerts:'Telegram Alert Centre',portfolio:'Portfolio Workspace'};
+ document.getElementById('pageTitle').textContent=names[id];
+}
+async function testTelegram(btn){
+ btn.disabled=true;btn.textContent='Sending...';
+ const result=document.getElementById('telegramResult');
+ try{
+  const r=await fetch('/test-telegram');
+  const d=await r.json();
+  result.textContent=d.message||d.status;
+ }catch(e){result.textContent='Connection error. Please try again.';}
+ btn.disabled=false;btn.textContent='Send Telegram Test';
+}
+</script>
+</body>
+</html>
+"""
+
 @app.route("/")
 def home():
-    return """
-    <h1>MarketXInsight AI</h1>
-    <p>Dashboard Online</p>
-    <p>Telegram connection test available.</p>
-    <a href="/test-telegram">Test Telegram Alert</a>
-    """
+    return HTML
 
 @app.route("/healthz")
 def health():
@@ -25,26 +223,38 @@ def test_telegram():
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
 
     if not token or not chat_id:
-        return jsonify({"status": "error", "message": "Telegram credentials missing"}), 500
+        return jsonify({
+            "status": "error",
+            "message": "Telegram credentials missing"
+        }), 500
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     data = urllib.parse.urlencode({
         "chat_id": chat_id,
-        "text": "MarketXInsight AI: Telegram connection successful!"
+        "text": "MarketXInsight AI: Telegram test successful!"
     }).encode()
 
     try:
-        request = urllib.request.Request(url, data=data)
-        with urllib.request.urlopen(request, timeout=15) as response:
+        req = urllib.request.Request(url, data=data)
+        with urllib.request.urlopen(req, timeout=15) as response:
             result = json.loads(response.read().decode())
 
         if result.get("ok"):
-            return jsonify({"status": "success", "message": "Telegram alert sent!"})
+            return jsonify({
+                "status": "success",
+                "message": "Telegram test message sent successfully!"
+            })
 
-        return jsonify({"status": "error", "details": result}), 500
+        return jsonify({
+            "status": "error",
+            "message": "Telegram API rejected the message"
+        }), 500
 
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
+    except Exception:
+        return jsonify({
+            "status": "error",
+            "message": "Telegram connection failed. Check Render logs."
+        }), 500
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
