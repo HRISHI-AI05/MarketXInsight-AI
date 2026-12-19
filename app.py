@@ -4,7 +4,7 @@ import os
 import json
 import urllib.request
 import urllib.parse
-
+from analysis_engine import build_research_report
 app = Flask(__name__)
 
 HTML = r"""
