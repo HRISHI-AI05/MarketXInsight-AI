@@ -255,6 +255,28 @@ def test_telegram():
             "status": "error",
             "message": "Telegram connection failed. Check Render logs."
         }), 500
+@app.route("/api/research", methods=["POST"])
+def research_api():
+    data = request.get_json(silent=True) or {}
 
+    symbol = data.get("symbol", "NIFTY")
+    timeframes = data.get("timeframes", {})
+    fundamentals = data.get("fundamentals")
+    option_chain = data.get("option_chain")
+    news = data.get("news")
+    data_source = data.get("data_source")
+    data_timestamp = data.get("data_timestamp")
+
+    report = build_research_report(
+        symbol=symbol,
+        timeframes=timeframes,
+        fundamentals=fundamentals,
+        option_chain=option_chain,
+        news=news,
+        data_source=data_source,
+        data_timestamp=data_timestamp
+    )
+
+    return jsonify(report)
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
