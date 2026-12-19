@@ -1,63 +1,50 @@
-
 from flask import Flask, jsonify
 import os
+import urllib.request
+import urllib.parse
+import json
 
 app = Flask(__name__)
 
 @app.route("/")
 def home():
     return """
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>MarketXInsight AI</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>
-            body {
-                background: #101827;
-                color: white;
-                font-family: Arial;
-                padding: 30px;
-            }
-            .card {
-                background: #1e293b;
-                padding: 22px;
-                border-radius: 12px;
-                margin-top: 20px;
-            }
-            h1 { color: #38bdf8; }
-            .status { color: #facc15; }
-        </style>
-    </head>
-    <body>
-        <h1>MarketXInsight AI</h1>
-        <p>Indian Stock Market Research & Monitoring</p>
-
-        <div class="card">
-            <h2>System Status</h2>
-            <p class="status">Dashboard Online - Demo Mode</p>
-            <p>Live market data: Not Connected</p>
-        </div>
-
-        <div class="card">
-            <h2>Market Watch</h2>
-            <p>NIFTY 50: Awaiting Data</p>
-            <p>BANK NIFTY: Awaiting Data</p>
-            <p>SENSEX: Awaiting Data</p>
-        </div>
-
-        <div class="card">
-            <h2>Trading Alerts</h2>
-            <p>No active alerts</p>
-        </div>
-    </body>
-    </html>
+    <h1>MarketXInsight AI</h1>
+    <p>Dashboard Online</p>
+    <p>Telegram connection test available.</p>
+    <a href="/test-telegram">Test Telegram Alert</a>
     """
 
 @app.route("/healthz")
 def health():
     return jsonify({"status": "ok"})
-    
+
+@app.route("/test-telegram")
+def test_telegram():
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+
+    if not token or not chat_id:
+        return jsonify({"status": "error", "message": "Telegram credentials missing"}), 500
+
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    data = urllib.parse.urlencode({
+        "chat_id": chat_id,
+        "text": "MarketXInsight AI: Telegram connection successful!"
+    }).encode()
+
+    try:
+        request = urllib.request.Request(url, data=data)
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.loads(response.read().decode())
+
+        if result.get("ok"):
+            return jsonify({"status": "success", "message": "Telegram alert sent!"})
+
+        return jsonify({"status": "error", "details": result}), 500
+
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
