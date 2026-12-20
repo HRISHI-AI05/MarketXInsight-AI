@@ -8,7 +8,8 @@ import urllib.request
 import urllib.parse
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 from math import isfinite
 from analysis_engine import (
     build_research_report,
@@ -18,6 +19,8 @@ from analysis_engine import (
     calculate_futures_pnl,
     position_risk,
     portfolio_exposure,
+    technical_analysis,
+    multi_timeframe_analysis,
 )
 app = Flask(__name__)
 
@@ -665,12 +668,156 @@ def portfolio_exposure_api():
         return jsonify({"status": "error", "message": str(exc)}), 400
 
 
+
+
+# Angel One historical candle integration. Index tokens are verified against
+# the existing MarketXInsight index-token configuration.
+_CANDLE_SYMBOLS = {
+    "NIFTY": ("NSE", "99926000"),
+    "BANKNIFTY": ("NSE", "99926009"),
+    "SENSEX": ("BSE", "99919000"),
+}
+_CANDLE_INTERVALS = {
+    "1m": ("ONE_MINUTE", 30),
+    "3m": ("THREE_MINUTE", 60),
+    "5m": ("FIVE_MINUTE", 100),
+    "10m": ("TEN_MINUTE", 100),
+    "15m": ("FIFTEEN_MINUTE", 200),
+    "30m": ("THIRTY_MINUTE", 200),
+    "1h": ("ONE_HOUR", 400),
+    "1d": ("ONE_DAY", 2000),
+}
+
+def _angelone_login():
+    required = ["ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET"]
+    missing = [key for key in required if not os.environ.get(key)]
+    if missing:
+        raise RuntimeError("Angel One credentials are not fully configured.")
+    api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"])
+    otp = pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now()
+    login = api.generateSession(os.environ["ANGEL_CLIENT_CODE"], os.environ["ANGEL_PIN"], otp)
+    if not login or login.get("status") is not True:
+        raise RuntimeError("Angel One authentication failed.")
+    return api
+
+def _aggregate_daily(candles, period):
+    # Aggregate verified daily OHLCV candles into weekly/monthly bars.
+    buckets = {}
+    for c in candles:
+        try:
+            dt = datetime.fromisoformat(str(c["timestamp"]).replace("Z", "+00:00"))
+        except Exception:
+            continue
+        key = (dt.isocalendar().year, dt.isocalendar().week) if period == "1w" else (dt.year, dt.month)
+        if key not in buckets:
+            buckets[key] = {"timestamp": c["timestamp"], "open": c["open"], "high": c["high"], "low": c["low"], "close": c["close"], "volume": c["volume"]}
+        else:
+            b = buckets[key]
+            b["high"] = max(b["high"], c["high"])
+            b["low"] = min(b["low"], c["low"])
+            b["close"] = c["close"]
+            b["volume"] += c["volume"]
+    return list(buckets.values())
+
+@app.route("/api/market/candles", methods=["GET"])
+def market_candles_api():
+    symbol = (request.args.get("symbol") or "NIFTY").upper().replace(" ", "")
+    timeframe = (request.args.get("timeframe") or "15m").lower()
+    if symbol not in _CANDLE_SYMBOLS:
+        return jsonify({"status": "error", "message": "Supported symbols: NIFTY, BANKNIFTY, SENSEX."}), 400
+    if timeframe not in set(_CANDLE_INTERVALS) | {"1w", "1mo"}:
+        return jsonify({"status": "error", "message": "Unsupported timeframe."}), 400
+    try:
+        if timeframe in ("1w", "1mo"):
+            interval, max_days = _CANDLE_INTERVALS["1d"]
+            days = min(max(int(request.args.get("days", "2000")), 30), max_days)
+        else:
+            interval, max_days = _CANDLE_INTERVALS[timeframe]
+            days = min(max(int(request.args.get("days", str(min(max_days, 30)))), 1), max_days)
+        exchange, token = _CANDLE_SYMBOLS[symbol]
+        end = datetime.now(ZoneInfo("Asia/Kolkata"))
+        start = end - timedelta(days=days)
+        api = _angelone_login()
+        raw = api.getCandleData({
+            "exchange": exchange, "symboltoken": token, "interval": interval,
+            "fromdate": start.strftime("%Y-%m-%d %H:%M"),
+            "todate": end.strftime("%Y-%m-%d %H:%M")
+        })
+        if not raw or raw.get("status") is not True or not isinstance(raw.get("data"), list):
+            app.logger.warning("Angel One candle response was not successful: %s", (raw or {}).get("message", "unknown"))
+            return jsonify({"status": "error", "message": "Historical candle data unavailable from Angel One."}), 502
+        candles = []
+        for row in raw["data"]:
+            if not isinstance(row, (list, tuple)) or len(row) < 6:
+                continue
+            try:
+                candles.append({"timestamp": str(row[0]), "open": float(row[1]), "high": float(row[2]), "low": float(row[3]), "close": float(row[4]), "volume": float(row[5] or 0)})
+            except (TypeError, ValueError):
+                continue
+        if timeframe in ("1w", "1mo"):
+            candles = _aggregate_daily(candles, timeframe)
+        if not candles:
+            return jsonify({"status": "error", "message": "No candles returned for this period."}), 404
+        return jsonify({
+            "status": "success", "source": "Angel One SmartAPI Historical API",
+            "symbol": symbol, "timeframe": timeframe, "candles": candles,
+            "count": len(candles), "first_timestamp": candles[0]["timestamp"],
+            "last_timestamp": candles[-1]["timestamp"],
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "data_type": "historical_ohlcv",
+            "note": "Historical candles; latest candle may be the previous session when market is closed."
+        })
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception as exc:
+        app.logger.exception("Historical candle request failed")
+        return jsonify({"status": "error", "message": "Candle request failed. Check Render logs and Angel One API access."}), 502
+
+@app.route("/api/technical/live", methods=["GET"])
+def live_technical_api():
+    symbol = (request.args.get("symbol") or "NIFTY").upper().replace(" ", "")
+    timeframe = (request.args.get("timeframe") or "15m").lower()
+    # Keep the first integration narrow and transparent: one selected timeframe per request.
+    if timeframe not in set(_CANDLE_INTERVALS) | {"1w", "1mo"}:
+        return jsonify({"status": "error", "message": "Unsupported timeframe."}), 400
+    try:
+        # Reuse the same authenticated historical endpoint logic without exposing credentials.
+        exchange, token = _CANDLE_SYMBOLS[symbol]
+        if timeframe in ("1w", "1mo"):
+            interval, max_days = _CANDLE_INTERVALS["1d"]
+            days = max_days
+        else:
+            interval, max_days = _CANDLE_INTERVALS[timeframe]
+            days = min(max_days, 60 if timeframe in ("5m", "15m") else 180)
+        end = datetime.now(ZoneInfo("Asia/Kolkata")); start = end - timedelta(days=days)
+        api = _angelone_login()
+        raw = api.getCandleData({"exchange": exchange, "symboltoken": token, "interval": interval, "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")})
+        if not raw or raw.get("status") is not True or not isinstance(raw.get("data"), list):
+            return jsonify({"status": "error", "message": "Historical candle data unavailable."}), 502
+        candles = []
+        for row in raw["data"]:
+            if isinstance(row, (list, tuple)) and len(row) >= 6:
+                try:
+                    candles.append({"timestamp": str(row[0]), "open": float(row[1]), "high": float(row[2]), "low": float(row[3]), "close": float(row[4]), "volume": float(row[5] or 0)})
+                except (TypeError, ValueError):
+                    continue
+        if timeframe in ("1w", "1mo"):
+            candles = _aggregate_daily(candles, timeframe)
+        analysis = technical_analysis(candles, timeframe)
+        return jsonify({"status": "success" if analysis.get("status") == "OK" else "insufficient_data", "symbol": symbol, "source": "Angel One SmartAPI Historical API", "analysis": analysis, "candles_received": len(candles), "last_candle_timestamp": candles[-1]["timestamp"] if candles else None, "retrieved_at": datetime.now(timezone.utc).isoformat(), "note": "Research only; historical data is not a guaranteed real-time feed."})
+    except KeyError:
+        return jsonify({"status": "error", "message": "Unsupported symbol. Use NIFTY, BANKNIFTY or SENSEX."}), 400
+    except Exception:
+        app.logger.exception("Live technical analysis request failed")
+        return jsonify({"status": "error", "message": "Technical analysis request failed. Check Render logs."}), 502
+
+
 @app.route("/api/capabilities", methods=["GET"])
 def capabilities_api():
     return jsonify({
         "status": "ok",
-        "available": ["market_indices", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "telegram_test"],
-        "not_connected": ["live_option_chain", "live_greeks", "live_candles", "live_fundamentals", "live_news", "IPO_feed", "mutual_fund_feed", "ETF_feed", "bond_NCD_feed", "historical_backtesting"],
+        "available": ["market_indices", "historical_candles_api", "live_technical_analysis_from_historical_candles", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "telegram_test"],
+        "not_connected": ["streaming_live_candles", "live_option_chain", "live_greeks", "live_fundamentals", "live_news", "IPO_feed", "mutual_fund_feed", "ETF_feed", "bond_NCD_feed", "historical_backtesting"],
         "note": "Unavailable feeds are not fabricated. Live data integrations require supported provider endpoints and credentials."
     })
 
