@@ -111,6 +111,12 @@ button:hover{background:#34563C}
 th,td{text-align:left;padding:13px 8px;border-bottom:1px solid var(--border)}
 th{color:var(--muted);font-weight:500}
 .footer{margin-top:35px;color:#637269;font-size:10px;text-align:center}
+
+.chart-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.chart-toolbar select,.chart-toolbar button{background:#142019;color:#dce9df;border:1px solid #385342;border-radius:7px;padding:8px 10px;font-size:12px}
+.chart-frame{height:390px;min-height:300px;width:100%;position:relative;background:#0b120e;border:1px solid #263b2e;border-radius:9px;overflow:hidden}
+.chart-meta{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5}
+.chart-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;pointer-events:none}
 @media(max-width:900px){
  .sidebar{width:70px;padding:20px 8px}
  .logo{font-size:11px;overflow:hidden}.sub,.section,.nav span,.sidebar-bottom{display:none}
@@ -158,7 +164,7 @@ th{color:var(--muted);font-weight:500}
  <div class="content-grid">
   <div class="card">
    <div class="section-title" style="margin-top:0">Market Performance</div>
-   <div class="chart">Market chart will appear after data integration</div>
+   <div class="chart">Interactive candlestick chart is available in Market Monitor.</div>
    <div class="row"><span>Bullish signal</span><span class="pill">GREEN</span></div>
    <div class="row"><span>Bearish signal</span><span class="pill redpill">RED</span></div>
   </div>
@@ -183,7 +189,18 @@ th{color:var(--muted);font-weight:500}
   <div class="card"><div class="card-label">SENSEX</div><div class="card-value">—</div><div class="small">Awaiting feed</div></div>
   <div class="card"><div class="card-label">MARKET BREADTH</div><div class="card-value">—</div><div class="small">Awaiting feed</div></div>
  </div>
- <div class="card" style="margin-top:18px"><div class="section-title">Market Data Monitor</div><div class="chart">Live chart integration pending</div></div>
+ <div class="card" style="margin-top:18px">
+  <div class="section-title">Interactive Market Chart</div>
+  <div class="chart-toolbar">
+   <label class="small" for="chartSymbol">Symbol</label>
+   <select id="chartSymbol" onchange="loadMarketChart()"><option value="NIFTY">NIFTY 50</option><option value="BANKNIFTY">BANK NIFTY</option><option value="SENSEX">SENSEX</option></select>
+   <label class="small" for="chartTimeframe">Timeframe</label>
+   <select id="chartTimeframe" onchange="loadMarketChart()"><option value="5m">5 min</option><option value="15m" selected>15 min</option><option value="1h">1 hour</option><option value="1d">Daily</option></select>
+   <button onclick="loadMarketChart()" id="chartRefresh">Refresh chart</button>
+  </div>
+  <div class="chart-frame"><div id="marketCandleChart" style="width:100%;height:100%"></div><div class="chart-loading" id="chartLoading">Loading historical candles…</div></div>
+  <div class="chart-meta" id="chartMeta">Source: Angel One SmartAPI Historical API · Historical OHLCV, not streaming live data.</div>
+ </div>
 </section>
 
 <section class="page" id="fo">
@@ -226,7 +243,9 @@ th{color:var(--muted);font-weight:500}
 <div class="footer">MARKETXINSIGHT AI · RESEARCH & ANALYTICS WORKSPACE · MANUAL EXECUTION ONLY</div>
 </main>
 </div>
+<script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
 <script>
+let marketChart=null, candleSeries=null, chartResizeObserver=null;
 function showPage(id,el){
  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
  document.getElementById(id).classList.add('active');
@@ -234,6 +253,34 @@ function showPage(id,el){
  el.classList.add('active');
  const names={overview:'Operations Overview',market:'Market Monitor',fo:'F&O Intelligence',research:'AI Research Engine',alerts:'Telegram Alert Centre',portfolio:'Portfolio Workspace'};
  document.getElementById('pageTitle').textContent=names[id];
+ if(id==='market'){ setTimeout(()=>{ if(!marketChart) initMarketChart(); else marketChart.timeScale().fitContent(); loadMarketChart(); },80); }
+}
+function initMarketChart(){
+ const host=document.getElementById('marketCandleChart');
+ if(!host || !window.LightweightCharts) { const m=document.getElementById('chartLoading'); if(m)m.textContent='Chart library could not load. Check internet connection.'; return; }
+ marketChart=LightweightCharts.createChart(host,{width:host.clientWidth,height:host.clientHeight,layout:{background:{color:'#0b120e'},textColor:'#aebeb3'},grid:{vertLines:{color:'#1b2b22'},horzLines:{color:'#1b2b22'}},rightPriceScale:{borderColor:'#304338'},timeScale:{borderColor:'#304338',timeVisible:true,secondsVisible:false},crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
+ candleSeries=marketChart.addCandlestickSeries({upColor:'#25b879',downColor:'#e05b61',borderUpColor:'#25b879',borderDownColor:'#e05b61',wickUpColor:'#25b879',wickDownColor:'#e05b61'});
+ if(window.ResizeObserver){ chartResizeObserver=new ResizeObserver(entries=>{for(const e of entries){marketChart.applyOptions({width:e.contentRect.width,height:e.contentRect.height});}}); chartResizeObserver.observe(host); }
+}
+function chartTime(value){ const d=new Date(value); return Math.floor(d.getTime()/1000); }
+async function loadMarketChart(){
+ const host=document.getElementById('marketCandleChart'); if(!host)return;
+ if(!marketChart)initMarketChart();
+ const loading=document.getElementById('chartLoading'), meta=document.getElementById('chartMeta');
+ const symbol=document.getElementById('chartSymbol').value, tf=document.getElementById('chartTimeframe').value;
+ if(loading){loading.style.display='flex';loading.textContent='Loading '+symbol+' '+tf+' historical candles…';}
+ try{
+  const days=tf==='1d'?365:tf==='1h'?30:tf==='5m'?5:15;
+  const response=await fetch(`/api/market/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(tf)}&days=${days}`);
+  const result=await response.json();
+  if(!response.ok || result.status!=='success' || !Array.isArray(result.candles)) throw new Error(result.message||'Historical candle data unavailable');
+  const data=result.candles.map(c=>({time:chartTime(c.timestamp),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close)})).filter(c=>Number.isFinite(c.time)&&Number.isFinite(c.open)&&Number.isFinite(c.high)&&Number.isFinite(c.low)&&Number.isFinite(c.close)).sort((a,b)=>a.time-b.time);
+  const unique=[]; data.forEach(c=>{if(!unique.length||unique[unique.length-1].time!==c.time)unique.push(c);});
+  if(!unique.length)throw new Error('No valid candles returned');
+  candleSeries.setData(unique); marketChart.timeScale().fitContent();
+  if(meta)meta.textContent=`${result.source||'Angel One'} · ${unique.length} candles · Last candle: ${result.last_timestamp||'not supplied'} · Retrieved: ${result.retrieved_at||'unknown'} · Historical data, not streaming live.`;
+  if(loading)loading.style.display='none';
+ }catch(e){ if(loading){loading.style.display='flex';loading.textContent='Chart unavailable: '+e.message;} if(meta)meta.textContent='Data status: unavailable. Check Angel One connection and Render logs.'; }
 }
 async function testTelegram(btn){
  btn.disabled=true;btn.textContent='Sending...';
@@ -290,6 +337,7 @@ async function refreshMarketIndices() {
 
 refreshMarketIndices();
 setInterval(refreshMarketIndices, 300000);
+// Chart is fetched only when Market Monitor is opened; manual refresh is available.
 
 </script>
 </body>
