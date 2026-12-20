@@ -341,7 +341,7 @@ def build_research_report(symbol, timeframes=None, fundamentals=None, option_cha
     }
 
 
-if __name__ == "__main__":
+
     
 def generate_ai_recommendation(symbol, timeframe, indicators, data_timestamp=None):
     """
@@ -561,6 +561,7 @@ def calculate_futures_pnl(entry_price, exit_price, lot_size, lots, side):
         "pnl_before_charges": round(points * quantity, 2)
     }
 
+   if __name__ == "__main__":
     sample = [{"open": 100+i, "high": 102+i, "low": 99+i, "close": 101+i, "volume": 1000}
               for i in range(1, 41)]
     assert technical_analysis(sample, "TEST")["status"] == "OK"
