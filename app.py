@@ -812,11 +812,68 @@ def live_technical_api():
         return jsonify({"status": "error", "message": "Technical analysis request failed. Check Render logs."}), 502
 
 
+@app.route("/api/technical/multi-timeframe", methods=["GET"])
+def multi_timeframe_live_api():
+    """Fetch daily candles once, derive weekly/monthly bars, then analyze all three."""
+    symbol = (request.args.get("symbol") or "NIFTY").upper().replace(" ", "")
+    if symbol not in _CANDLE_SYMBOLS:
+        return jsonify({"status": "error", "message": "Supported symbols: NIFTY, BANKNIFTY, SENSEX."}), 400
+    try:
+        exchange, token = _CANDLE_SYMBOLS[symbol]
+        end = datetime.now(ZoneInfo("Asia/Kolkata"))
+        # Angel One daily history limit is provider-dependent; keep request within
+        # the existing configured maximum and report actual returned coverage.
+        start = end - timedelta(days=_CANDLE_INTERVALS["1d"][1])
+        api = _angelone_login()
+        raw = api.getCandleData({
+            "exchange": exchange,
+            "symboltoken": token,
+            "interval": "ONE_DAY",
+            "fromdate": start.strftime("%Y-%m-%d %H:%M"),
+            "todate": end.strftime("%Y-%m-%d %H:%M")
+        })
+        if not raw or raw.get("status") is not True or not isinstance(raw.get("data"), list):
+            return jsonify({"status": "error", "message": "Daily historical candles unavailable from Angel One."}), 502
+        daily = []
+        for row in raw["data"]:
+            if not isinstance(row, (list, tuple)) or len(row) < 6:
+                continue
+            try:
+                daily.append({"timestamp": str(row[0]), "open": float(row[1]),
+                              "high": float(row[2]), "low": float(row[3]),
+                              "close": float(row[4]), "volume": float(row[5] or 0)})
+            except (TypeError, ValueError):
+                continue
+        if not daily:
+            return jsonify({"status": "error", "message": "No valid daily candles returned."}), 404
+        frames = {
+            "Daily": daily,
+            "Weekly": _aggregate_daily(daily, "1w"),
+            "Monthly": _aggregate_daily(daily, "1mo")
+        }
+        analysis = multi_timeframe_analysis(frames)
+        sufficient = [v for v in analysis["timeframes"].values() if v.get("status") == "OK"]
+        return jsonify({
+            "status": "success" if sufficient else "insufficient_data",
+            "symbol": symbol,
+            "source": "Angel One SmartAPI daily historical candles; weekly/monthly bars aggregated locally",
+            "analysis": analysis,
+            "candle_counts": {k: len(v) for k, v in frames.items()},
+            "last_daily_candle_timestamp": daily[-1]["timestamp"],
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "data_type": "historical_ohlcv",
+            "note": "Weekly and monthly candles are aggregated from daily history. This is research only, not a streaming feed."
+        })
+    except Exception:
+        app.logger.exception("Multi-timeframe analysis request failed")
+        return jsonify({"status": "error", "message": "Multi-timeframe request failed. Check Render logs and Angel One API access."}), 502
+
+
 @app.route("/api/capabilities", methods=["GET"])
 def capabilities_api():
     return jsonify({
         "status": "ok",
-        "available": ["market_indices", "historical_candles_api", "live_technical_analysis_from_historical_candles", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "telegram_test"],
+        "available": ["market_indices", "historical_candles_api", "live_technical_analysis_from_historical_candles", "multi_timeframe_analysis_from_daily_history", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "telegram_test"],
         "not_connected": ["streaming_live_candles", "live_option_chain", "live_greeks", "live_fundamentals", "live_news", "IPO_feed", "mutual_fund_feed", "ETF_feed", "bond_NCD_feed", "historical_backtesting"],
         "note": "Unavailable feeds are not fabricated. Live data integrations require supported provider endpoints and credentials."
     })
