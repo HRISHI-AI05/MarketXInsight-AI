@@ -1,6 +1,8 @@
 
 from flask import Flask, jsonify, request
 import os
+import pyotp
+from SmartApi import SmartConnect
 import json
 import urllib.request
 import urllib.parse
@@ -278,5 +280,59 @@ def research_api():
     )
 
     return jsonify(report)
+ 
+@app.route("/api/angelone/auth-test", methods=["POST"])
+def angelone_auth_test():
+    setup_key = os.environ.get("ANGEL_AUTH_TEST_KEY")
+    supplied_key = request.headers.get("X-Setup-Key")
+
+    if not setup_key or supplied_key != setup_key:
+        return jsonify({"status": "error", "message": "Unauthorized"}), 401
+
+    required = [
+        "ANGEL_API_KEY",
+        "ANGEL_CLIENT_CODE",
+        "ANGEL_PIN",
+        "ANGEL_TOTP_SECRET"
+    ]
+
+    if any(not os.environ.get(k) for k in required):
+        return jsonify({
+            "status": "error",
+            "message": "Required environment variables missing"
+        }), 400
+
+    try:
+        smart_api = SmartConnect(
+            api_key=os.environ["ANGEL_API_KEY"]
+        )
+
+        totp = pyotp.TOTP(
+            os.environ["ANGEL_TOTP_SECRET"]
+        ).now()
+
+        result = smart_api.generateSession(
+            os.environ["ANGEL_CLIENT_CODE"],
+            os.environ["ANGEL_PIN"],
+            totp
+        )
+
+        if result and result.get("status") is True:
+            return jsonify({
+                "status": "success",
+                "message": "Angel One authentication successful"
+            })
+
+        return jsonify({
+            "status": "error",
+            "message": "Authentication failed. Check credentials and TOTP."
+        }), 401
+
+    except Exception:
+        return jsonify({
+            "status": "error",
+            "message": "Authentication request failed"
+        }), 502
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
