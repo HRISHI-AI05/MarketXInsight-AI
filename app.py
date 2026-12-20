@@ -6,8 +6,44 @@ from SmartApi import SmartConnect
 import json
 import urllib.request
 import urllib.parse
-from analysis_engine import build_research_report
+import threading
+import time
+from datetime import datetime, timezone
+from math import isfinite
+from analysis_engine import (
+    build_research_report,
+    generate_ai_recommendation,
+    credit_spread_analysis,
+    calculate_options_payoff,
+    calculate_futures_pnl,
+    position_risk,
+    portfolio_exposure,
+)
 app = Flask(__name__)
+
+# In-memory cache limits repeated Angel One logins. Render Free can restart/sleep,
+# so this cache is intentionally temporary and is not a 24x7 data guarantee.
+_MARKET_CACHE = {"expires": 0.0, "payload": None}
+_MARKET_LOCK = threading.Lock()
+_MARKET_CACHE_SECONDS = 60
+
+
+def _request_json():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ValueError("Request body must be a JSON object.")
+    return data
+
+
+def _finite_number(value, field):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be a valid number.")
+    if not isfinite(number):
+        raise ValueError(f"{field} must be finite.")
+    return number
+
 
 HTML = r"""
 <!DOCTYPE html>
@@ -221,33 +257,27 @@ async function refreshMarketIndices() {
             throw new Error("Live data unavailable");
         }
 
-        const fetched = result.data?.fetched || [];
+        const fetched = Array.isArray(result.data?.fetched)
+            ? result.data.fetched : [];
 
         Object.entries(labels).forEach(([token, name]) => {
-            const item = fetched.find(x =>
-                String(x.symbolToken) === token
+            const item = fetched.find(x => String(x.symbolToken) === token);
+            const cards = [...document.querySelectorAll(".card")].filter(c =>
+                c.querySelector(".card-label")?.textContent.trim() === name
             );
-
-            const card = [...document.querySelectorAll(".card")]
-                .find(c =>
-                    c.querySelector(".card-label")?.textContent
-                        .trim() === name
-                );
-
-            if (!card) return;
-
-            const value = card.querySelector(".card-value");
-            const small = card.querySelector(".small");
-
-            if (item && value) {
-                value.textContent = Number(item.ltp).toLocaleString(
-                    "en-IN",
-                    { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-                );
-                if (small) small.textContent = "Live • Angel One";
-            } else if (small) {
-                small.textContent = "Data unavailable";
-            }
+            cards.forEach(card => {
+                const value = card.querySelector(".card-value");
+                const small = card.querySelector(".small");
+                const ltp = item ? Number(item.ltp) : NaN;
+                if (item && value && Number.isFinite(ltp)) {
+                    value.textContent = ltp.toLocaleString("en-IN", {
+                        minimumFractionDigits: 2, maximumFractionDigits: 2
+                    });
+                    if (small) small.textContent = "Live • Angel One";
+                } else if (small) {
+                    small.textContent = "Data unavailable";
+                }
+            });
         });
 
     } catch (error) {
@@ -430,68 +460,51 @@ def angelone_nifty_ltp():
 
 @app.route("/api/market/live", methods=["GET"])
 def market_live():
-    required = [
-        "ANGEL_API_KEY",
-        "ANGEL_CLIENT_CODE",
-        "ANGEL_PIN",
-        "ANGEL_TOTP_SECRET"
-    ]
-
+    required = ["ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET"]
     if any(not os.environ.get(k) for k in required):
-        return jsonify({
-            "status": "error",
-            "message": "Market credentials missing"
-        }), 503
+        return jsonify({"status": "error", "message": "Market credentials missing", "data": {"fetched": []}}), 503
 
-    try:
-        smart_api = SmartConnect(
-            api_key=os.environ["ANGEL_API_KEY"]
-        )
+    now = time.time()
+    if _MARKET_CACHE["payload"] is not None and now < _MARKET_CACHE["expires"]:
+        cached = dict(_MARKET_CACHE["payload"])
+        cached["cached"] = True
+        return jsonify(cached)
 
-        totp = pyotp.TOTP(
-            os.environ["ANGEL_TOTP_SECRET"]
-        ).now()
+    with _MARKET_LOCK:
+        now = time.time()
+        if _MARKET_CACHE["payload"] is not None and now < _MARKET_CACHE["expires"]:
+            cached = dict(_MARKET_CACHE["payload"])
+            cached["cached"] = True
+            return jsonify(cached)
+        try:
+            smart_api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"])
+            totp = pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now()
+            login = smart_api.generateSession(os.environ["ANGEL_CLIENT_CODE"], os.environ["ANGEL_PIN"], totp)
+            if not login or login.get("status") is not True:
+                return jsonify({"status": "error", "message": "Angel One authentication failed", "data": {"fetched": []}}), 502
 
-        login = smart_api.generateSession(
-            os.environ["ANGEL_CLIENT_CODE"],
-            os.environ["ANGEL_PIN"],
-            totp
-        )
-
-        if not login or login.get("status") is not True:
-            return jsonify({
-                "status": "error",
-                "message": "Angel One authentication failed"
-            }), 502
-
-        result = smart_api.getMarketData(
-            "LTP",
-            {
+            result = smart_api.getMarketData("LTP", {
                 "NSE": ["99926000", "99926009"],
                 "BSE": ["99919000"]
+            })
+            if not result or result.get("status") is not True:
+                return jsonify({"status": "error", "message": "Market data unavailable", "data": {"fetched": []}}), 502
+
+            payload = {
+                "status": "success",
+                "source": "Angel One SmartAPI",
+                "data": result.get("data") if isinstance(result.get("data"), dict) else {"fetched": []},
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "cached": False,
+                "cache_ttl_seconds": _MARKET_CACHE_SECONDS
             }
-        )
+            _MARKET_CACHE["payload"] = payload
+            _MARKET_CACHE["expires"] = time.time() + _MARKET_CACHE_SECONDS
+            return jsonify(payload)
+        except Exception:
+            app.logger.exception("Live market request failed")
+            return jsonify({"status": "error", "message": "Live market request failed; check Render logs", "data": {"fetched": []}}), 502
 
-        if not result or result.get("status") is not True:
-            return jsonify({
-                "status": "error",
-                "message": "Market data unavailable"
-            }), 502
-
-        return jsonify({
-            "status": "success",
-            "source": "Angel One SmartAPI",
-            "data": result.get("data"),
-            "timestamp": __import__("datetime").datetime.now(
-                __import__("datetime").timezone.utc
-            ).isoformat()
-        })
-
-    except Exception:
-        return jsonify({
-            "status": "error",
-            "message": "Live market request failed"
-        }), 502
 @app.route("/api/angelone/indices", methods=["GET"])
 def angelone_indices():
     setup_key = os.environ.get("ANGEL_AUTH_TEST_KEY")
@@ -553,6 +566,113 @@ def angelone_indices():
             "message": "Index market data request failed"
         }), 502
 
+
+
+
+@app.route("/api/recommendation", methods=["POST"])
+def recommendation_api():
+    try:
+        data = _request_json()
+        indicators = data.get("indicators")
+        if not isinstance(indicators, dict):
+            raise ValueError("indicators must be a JSON object.")
+        report = generate_ai_recommendation(
+            symbol=str(data.get("symbol", "UNKNOWN"))[:40],
+            timeframe=str(data.get("timeframe", "Daily"))[:20],
+            indicators=indicators,
+            data_timestamp=data.get("data_timestamp")
+        )
+        # A calculated signal without a source timestamp is never presented as trade-ready.
+        if not data.get("data_timestamp"):
+            report["signal"] = "NO TRADE"
+            report["status"] = "DATA_QUALITY_BLOCK"
+            report["reason"] = "Data timestamp missing; provide timestamped, verified inputs."
+        report["decision_status"] = "RESEARCH_ONLY"
+        return jsonify(report)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+
+@app.route("/api/options/credit-spread", methods=["POST"])
+def credit_spread_api():
+    try:
+        d = _request_json()
+        result = credit_spread_analysis(
+            strategy=d.get("strategy"), short_strike=d.get("short_strike"),
+            long_strike=d.get("long_strike"), short_premium=d.get("short_premium"),
+            long_premium=d.get("long_premium"), lot_size=d.get("lot_size", 1),
+            lots=d.get("lots", 1), short_delta=d.get("short_delta"),
+            max_width_points=d.get("max_width_points", 150)
+        )
+        result["costs_note"] = "All values are before brokerage, taxes, fees and slippage. POP is not estimated."
+        return jsonify(result)
+    except (ValueError, TypeError, AttributeError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+
+@app.route("/api/options/payoff", methods=["POST"])
+def options_payoff_api():
+    try:
+        d = _request_json()
+        result = calculate_options_payoff(
+            legs=d.get("legs"), expiry_prices=d.get("expiry_prices"),
+            lot_size=d.get("lot_size")
+        )
+        return jsonify({"status": "success", "pnl_basis": "expiry intrinsic value before charges", "results": result})
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+
+@app.route("/api/futures/pnl", methods=["POST"])
+def futures_pnl_api():
+    try:
+        d = _request_json()
+        result = calculate_futures_pnl(
+            entry_price=d.get("entry_price"), exit_price=d.get("exit_price"),
+            lot_size=d.get("lot_size"), lots=d.get("lots"), side=d.get("side")
+        )
+        return jsonify({"status": "success", **result, "note": "Before brokerage, taxes, exchange fees and slippage."})
+    except (ValueError, TypeError, KeyError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+
+@app.route("/api/risk/position", methods=["POST"])
+def position_risk_api():
+    try:
+        d = _request_json()
+        result = position_risk(
+            capital=_finite_number(d.get("capital"), "capital"),
+            risk_pct=_finite_number(d.get("risk_pct"), "risk_pct"),
+            entry=_finite_number(d.get("entry"), "entry"),
+            stop=_finite_number(d.get("stop"), "stop"),
+            point_value=_finite_number(d.get("point_value", 1), "point_value"),
+            lot_size=_finite_number(d.get("lot_size", 1), "lot_size")
+        )
+        return jsonify(result)
+    except (ValueError, TypeError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+
+@app.route("/api/portfolio/exposure", methods=["POST"])
+def portfolio_exposure_api():
+    try:
+        d = _request_json()
+        positions = d.get("positions")
+        if not isinstance(positions, list) or any(not isinstance(p, dict) for p in positions):
+            raise ValueError("positions must be a list of position objects.")
+        return jsonify(portfolio_exposure(positions))
+    except (ValueError, TypeError, AttributeError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+
+@app.route("/api/capabilities", methods=["GET"])
+def capabilities_api():
+    return jsonify({
+        "status": "ok",
+        "available": ["market_indices", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "telegram_test"],
+        "not_connected": ["live_option_chain", "live_greeks", "live_candles", "live_fundamentals", "live_news", "IPO_feed", "mutual_fund_feed", "ETF_feed", "bond_NCD_feed", "historical_backtesting"],
+        "note": "Unavailable feeds are not fabricated. Live data integrations require supported provider endpoints and credentials."
+    })
 
 
 if __name__ == "__main__":
