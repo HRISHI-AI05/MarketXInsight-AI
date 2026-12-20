@@ -342,6 +342,225 @@ def build_research_report(symbol, timeframes=None, fundamentals=None, option_cha
 
 
 if __name__ == "__main__":
+    
+def generate_ai_recommendation(symbol, timeframe, indicators, data_timestamp=None):
+    """
+    Rule-based recommendation engine.
+    AI confidence is NOT historical win probability.
+    Expected indicator keys:
+    close, ema21, ema50, rsi
+    Optional: ema9, ema100, ema200, macd, macd_signal, vwap, atr
+    """
+    required = ["close", "ema21", "ema50", "rsi"]
+
+    if not isinstance(indicators, dict) or any(
+        indicators.get(key) is None for key in required
+    ):
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "signal": "NO TRADE",
+            "status": "NO_DATA",
+            "reason": "Required indicator data unavailable",
+            "win_probability": "NOT AVAILABLE"
+        }
+
+    try:
+        close = float(indicators["close"])
+        ema21 = float(indicators["ema21"])
+        ema50 = float(indicators["ema50"])
+        rsi_value = float(indicators["rsi"])
+        atr_value = float(indicators.get("atr") or 0)
+
+        if close <= 0 or atr_value < 0 or not 0 <= rsi_value <= 100:
+            raise ValueError("Invalid market indicators")
+
+        score = 0
+        reasons = []
+
+        if close > ema21:
+            score += 1
+            reasons.append("Price above EMA21")
+        else:
+            score -= 1
+            reasons.append("Price below EMA21")
+
+        if ema21 > ema50:
+            score += 1
+            reasons.append("EMA21 above EMA50")
+        else:
+            score -= 1
+            reasons.append("EMA21 below EMA50")
+
+        if rsi_value >= 55:
+            score += 1
+            reasons.append("RSI bullish")
+        elif rsi_value <= 45:
+            score -= 1
+            reasons.append("RSI bearish")
+        else:
+            reasons.append("RSI neutral")
+
+        if indicators.get("ema9") is not None:
+            if close > float(indicators["ema9"]):
+                score += 1
+            else:
+                score -= 1
+
+        if (
+            indicators.get("macd") is not None
+            and indicators.get("macd_signal") is not None
+        ):
+            if float(indicators["macd"]) > float(indicators["macd_signal"]):
+                score += 1
+                reasons.append("MACD bullish crossover bias")
+            else:
+                score -= 1
+                reasons.append("MACD bearish crossover bias")
+
+        if indicators.get("vwap") is not None:
+            if close > float(indicators["vwap"]):
+                score += 1
+                reasons.append("Price above VWAP")
+            else:
+                score -= 1
+                reasons.append("Price below VWAP")
+
+        if score >= 3:
+            signal = "BUY"
+            direction = "BULLISH"
+        elif score <= -3:
+            signal = "SELL"
+            direction = "BEARISH"
+        else:
+            signal = "NO TRADE"
+            direction = "SIDEWAYS / MIXED"
+
+        confidence = min(90, 50 + abs(score) * 7)
+
+        if signal == "NO TRADE" or atr_value <= 0:
+            entry = stop_loss = target_1 = target_2 = None
+            risk_reward = "NOT AVAILABLE"
+        else:
+            entry = round(close, 2)
+
+            if signal == "BUY":
+                stop_loss = round(close - atr_value * 1.5, 2)
+                target_1 = round(close + atr_value * 1.5, 2)
+                target_2 = round(close + atr_value * 2.5, 2)
+            else:
+                stop_loss = round(close + atr_value * 1.5, 2)
+                target_1 = round(close - atr_value * 1.5, 2)
+                target_2 = round(close - atr_value * 2.5, 2)
+
+            risk_reward = "1:1 / 1:1.67 (ATR-based)"
+
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "signal": signal,
+            "direction": direction,
+            "ai_confidence_percent": confidence,
+            "win_probability": "NOT AVAILABLE - Backtest required",
+            "entry_reference": entry,
+            "stop_loss": stop_loss,
+            "target_1": target_1,
+            "target_2": target_2,
+            "risk_reward": risk_reward,
+            "score": score,
+            "reasons": reasons,
+            "data_timestamp": data_timestamp,
+            "disclaimer": "Rule-based research signal. Not a guaranteed prediction."
+        }
+
+    except (TypeError, ValueError, ZeroDivisionError):
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "signal": "NO TRADE",
+            "status": "INVALID_DATA",
+            "win_probability": "NOT AVAILABLE"
+        }
+
+
+def calculate_options_payoff(legs, expiry_prices, lot_size):
+    """
+    legs example:
+    [{"type":"CE","action":"BUY","strike":25000,
+      "premium":150,"lots":1}]
+    expiry_prices: list of possible underlying prices.
+    """
+    if not isinstance(legs, list) or not legs or lot_size <= 0:
+        raise ValueError("Valid option legs and lot size required")
+
+    results = []
+
+    for price in expiry_prices:
+        total_pnl = 0
+
+        for leg in legs:
+            option_type = str(leg["type"]).upper()
+            action = str(leg["action"]).upper()
+            strike = float(leg["strike"])
+            premium = float(leg["premium"])
+            lots = int(leg.get("lots", 1))
+
+            if option_type not in ("CE", "PE"):
+                raise ValueError("Option type must be CE or PE")
+
+            if action not in ("BUY", "SELL"):
+                raise ValueError("Action must be BUY or SELL")
+
+            if strike <= 0 or premium < 0 or lots <= 0:
+                raise ValueError("Invalid strike, premium or lots")
+
+            intrinsic = (
+                max(float(price) - strike, 0)
+                if option_type == "CE"
+                else max(strike - float(price), 0)
+            )
+
+            unit_pnl = intrinsic - premium
+
+            if action == "SELL":
+                unit_pnl = -unit_pnl
+
+            total_pnl += unit_pnl * lot_size * lots
+
+        results.append({
+            "expiry_price": float(price),
+            "pnl_before_charges": round(total_pnl, 2)
+        })
+
+    return results
+
+
+def calculate_futures_pnl(entry_price, exit_price, lot_size, lots, side):
+    """Calculate futures P&L before brokerage and other charges."""
+
+    entry_price = float(entry_price)
+    exit_price = float(exit_price)
+    quantity = int(lot_size) * int(lots)
+    side = str(side).upper()
+
+    if entry_price <= 0 or quantity <= 0:
+        raise ValueError("Invalid entry price or quantity")
+
+    if side not in ("LONG", "SHORT"):
+        raise ValueError("Side must be LONG or SHORT")
+
+    points = (
+        exit_price - entry_price
+        if side == "LONG"
+        else entry_price - exit_price
+    )
+
+    return {
+        "side": side,
+        "quantity": quantity,
+        "pnl_before_charges": round(points * quantity, 2)
+    }
+
     sample = [{"open": 100+i, "high": 102+i, "low": 99+i, "close": 101+i, "volume": 1000}
               for i in range(1, 41)]
     assert technical_analysis(sample, "TEST")["status"] == "OK"
