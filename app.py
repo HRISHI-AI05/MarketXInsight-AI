@@ -206,6 +206,58 @@ async function testTelegram(btn){
  }catch(e){result.textContent='Connection error. Please try again.';}
  btn.disabled=false;btn.textContent='Send Telegram Test';
 }
+async function refreshMarketIndices() {
+    const labels = {
+        "99926000": "NIFTY 50",
+        "99926009": "BANK NIFTY",
+        "99919000": "SENSEX"
+    };
+
+    try {
+        const response = await fetch("/api/market/live");
+        const result = await response.json();
+
+        if (!response.ok || result.status !== "success") {
+            throw new Error("Live data unavailable");
+        }
+
+        const fetched = result.data?.fetched || [];
+
+        Object.entries(labels).forEach(([token, name]) => {
+            const item = fetched.find(x =>
+                String(x.symbolToken) === token
+            );
+
+            const card = [...document.querySelectorAll(".card")]
+                .find(c =>
+                    c.querySelector(".card-label")?.textContent
+                        .trim() === name
+                );
+
+            if (!card) return;
+
+            const value = card.querySelector(".card-value");
+            const small = card.querySelector(".small");
+
+            if (item && value) {
+                value.textContent = Number(item.ltp).toLocaleString(
+                    "en-IN",
+                    { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                );
+                if (small) small.textContent = "Live • Angel One";
+            } else if (small) {
+                small.textContent = "Data unavailable";
+            }
+        });
+
+    } catch (error) {
+        console.error("Market data error:", error);
+    }
+}
+
+refreshMarketIndices();
+setInterval(refreshMarketIndices, 300000);
+
 </script>
 </body>
 </html>
@@ -375,6 +427,71 @@ def angelone_nifty_ltp():
             "message": "Market data request failed"
         }), 502
      
+
+@app.route("/api/market/live", methods=["GET"])
+def market_live():
+    required = [
+        "ANGEL_API_KEY",
+        "ANGEL_CLIENT_CODE",
+        "ANGEL_PIN",
+        "ANGEL_TOTP_SECRET"
+    ]
+
+    if any(not os.environ.get(k) for k in required):
+        return jsonify({
+            "status": "error",
+            "message": "Market credentials missing"
+        }), 503
+
+    try:
+        smart_api = SmartConnect(
+            api_key=os.environ["ANGEL_API_KEY"]
+        )
+
+        totp = pyotp.TOTP(
+            os.environ["ANGEL_TOTP_SECRET"]
+        ).now()
+
+        login = smart_api.generateSession(
+            os.environ["ANGEL_CLIENT_CODE"],
+            os.environ["ANGEL_PIN"],
+            totp
+        )
+
+        if not login or login.get("status") is not True:
+            return jsonify({
+                "status": "error",
+                "message": "Angel One authentication failed"
+            }), 502
+
+        result = smart_api.getMarketData(
+            "LTP",
+            {
+                "NSE": ["99926000", "99926009"],
+                "BSE": ["99919000"]
+            }
+        )
+
+        if not result or result.get("status") is not True:
+            return jsonify({
+                "status": "error",
+                "message": "Market data unavailable"
+            }), 502
+
+        return jsonify({
+            "status": "success",
+            "source": "Angel One SmartAPI",
+            "data": result.get("data"),
+            "timestamp": __import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc
+            ).isoformat()
+        })
+
+    except Exception:
+        return jsonify({
+            "status": "error",
+            "message": "Live market request failed"
+        }), 502
 @app.route("/api/angelone/indices", methods=["GET"])
 def angelone_indices():
     setup_key = os.environ.get("ANGEL_AUTH_TEST_KEY")
