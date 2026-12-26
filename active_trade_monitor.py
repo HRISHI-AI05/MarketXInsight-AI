@@ -53,14 +53,28 @@ def validate_trade(payload: dict) -> dict:
         raise ValueError("For BUY, require stop_loss < entry_price < target_price")
     if side == "SELL" and not target < entry < stop:
         raise ValueError("For SELL, require target_price < entry_price < stop_loss")
-    if status == "EXECUTED" and not payload.get("executed_at"):
-        raise ValueError("executed_at timestamp is required for executed trades")
+    executed_at = payload.get("executed_at")
+    if status == "EXECUTED":
+        if not executed_at:
+            raise ValueError("executed_at timestamp is required for executed trades")
+        try:
+            parsed_execution_time = datetime.fromisoformat(str(executed_at).replace("Z", "+00:00"))
+            if parsed_execution_time.tzinfo is None:
+                raise ValueError("executed_at must include a timezone, e.g. +05:30 or Z")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("executed_at must be a timezone-aware ISO timestamp") from exc
+    instrument_token = str(payload.get("instrument_token", "")).strip()
+    if status == "EXECUTED" and not instrument_token:
+        raise ValueError("instrument_token is required for Angel One monitoring")
+    exchange = str(payload.get("exchange", "NSE")).upper()
+    if exchange not in {"NSE", "NFO", "BSE", "BFO", "MCX", "CDS", "NCDEX"}:
+        raise ValueError("Unsupported exchange")
     return {
         "trade_id": trade_id, "symbol": symbol, "side": side,
         "status": status, "entry_price": entry, "quantity": quantity,
         "stop_loss": stop, "target_price": target,
-        "instrument_token": str(payload.get("instrument_token", "")).strip(),
-        "exchange": str(payload.get("exchange", "NSE")).upper(),
+        "instrument_token": instrument_token,
+        "exchange": exchange,
         "timeframe": str(payload.get("timeframe", "5m")),
         "executed_at": payload.get("executed_at"),
         "expiry": payload.get("expiry"),
