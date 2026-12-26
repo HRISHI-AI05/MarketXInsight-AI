@@ -8,6 +8,8 @@ def executed_trade(**overrides):
     data = {
         "trade_id": "MXI-TEST-001",
         "symbol": "NIFTY",
+        "exchange": "NFO",
+        "instrument_token": "TEST123",
         "status": "EXECUTED",
         "side": "BUY",
         "entry_price": 100.0,
