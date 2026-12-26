@@ -137,6 +137,7 @@ th{color:var(--muted);font-weight:500}
  <div class="section">WORKSPACE</div>
  <div class="nav active" onclick="showPage('overview',this)">◈ <span>Overview</span></div>
  <div class="nav" onclick="showPage('market',this)">▥ <span>Market Monitor</span></div>
+ <div class="nav" onclick="window.location.href='/risk-monitor'">◉ <span>Active Trade Risk Monitor</span></div>
  <div class="nav" onclick="showPage('fo',this)">⌁ <span>F&O Intelligence</span></div>
  <div class="nav" onclick="showPage('research',this)">✧ <span>AI Research</span></div>
  <div class="section">MANAGEMENT</div>
