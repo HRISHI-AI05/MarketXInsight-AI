@@ -41,7 +41,10 @@ def validate_trade(payload: dict) -> dict:
     if side not in ALLOWED_SIDES:
         raise ValueError("side must be BUY or SELL")
     entry = _number(payload.get("entry_price"), "entry_price", allow_zero=False)
-    quantity = int(_number(payload.get("quantity"), "quantity", allow_zero=False))
+    quantity_value = _number(payload.get("quantity"), "quantity", allow_zero=False)
+    if not quantity_value.is_integer():
+        raise ValueError("quantity must be a whole number")
+    quantity = int(quantity_value)
     if quantity <= 0:
         raise ValueError("quantity must be a positive integer")
     stop = _number(payload.get("stop_loss"), "stop_loss", allow_zero=False)
