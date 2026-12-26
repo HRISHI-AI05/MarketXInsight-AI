@@ -1,0 +1,36 @@
+name: Active Trade Risk Check (manual trigger only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      trade_payload:
+        description: "JSON trade details and latest timestamped quote"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  risk-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Evaluate one user-supplied trade snapshot
+        env:
+          TRADE_PAYLOAD: ${{ inputs.trade_payload }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from active_trade_monitor import evaluate_trade
+          payload = json.loads(os.environ["TRADE_PAYLOAD"])
+          result = evaluate_trade(payload["trade"], payload["quote"])
+          print(json.dumps(result, indent=2))
+          PY
