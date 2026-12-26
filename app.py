@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from math import isfinite
+from risk_monitor_routes import create_risk_monitor_blueprint
 from analysis_engine import (
     build_research_report,
     generate_ai_recommendation,
@@ -926,6 +927,10 @@ def capabilities_api():
         "note": "Unavailable feeds are not fabricated. Live data integrations require supported provider endpoints and credentials."
     })
 
+
+# Active trade risk routes: protected with RISK_MONITOR_API_KEY.
+# The feature only reads Angel One market data and never calls order APIs.
+app.register_blueprint(create_risk_monitor_blueprint(_angelone_login))
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
