@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from flask import Flask
 
@@ -19,7 +20,7 @@ class FakeSmartApi:
                     "symbolToken": tokens[0],
                     "tradingSymbol": "NIFTY-TEST",
                     "ltp": 105.0,
-                    "exchFeedTime": datetime.now(timezone.utc).astimezone().strftime("%d-%b-%Y %H:%M:%S"),
+                    "exchFeedTime": datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d-%b-%Y %H:%M:%S"),
                 }]
             }
         }
