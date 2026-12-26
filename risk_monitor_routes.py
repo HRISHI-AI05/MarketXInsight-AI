@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import hmac
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -52,7 +53,7 @@ def _connect():
 def _authorized():
     expected = os.environ.get("RISK_MONITOR_API_KEY", "")
     supplied = request.headers.get("X-Risk-Monitor-Key", "")
-    return bool(expected) and supplied and supplied == expected
+    return bool(expected) and bool(supplied) and hmac.compare_digest(supplied, expected)
 
 
 def _parse_exchange_time(value):
@@ -158,7 +159,9 @@ def create_risk_monitor_blueprint(angelone_login: Callable):
             if not result or result.get("status") is not True:
                 return jsonify({"status": "error", "message": "Angel One FULL quote request failed; no risk conclusion produced."}), 502
             fetched = ((result.get("data") or {}).get("fetched") or [])
-            item = next((x for x in fetched if str(x.get("symbolToken")) == trade["instrument_token"]), None)
+            item = next((x for x in fetched
+                         if str(x.get("symbolToken")) == trade["instrument_token"]
+                         and str(x.get("exchange", "")).upper() == trade["exchange"]), None)
             if not item:
                 return jsonify({"status": "error", "message": "Angel One did not return this instrument. Verify exchange and token."}), 502
             stamp = _parse_exchange_time(item.get("exchFeedTime") or item.get("exchTradeTime"))
