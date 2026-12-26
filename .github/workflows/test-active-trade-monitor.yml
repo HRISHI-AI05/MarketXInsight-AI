@@ -1,0 +1,36 @@
+name: Active Trade Monitor Tests
+
+on:
+  pull_request:
+    paths:
+      - "active_trade_monitor.py"
+      - "risk_monitor_routes.py"
+      - "tests/**"
+      - ".github/workflows/test-active-trade-monitor.yml"
+  push:
+    branches:
+      - main
+      - "feature/**"
+    paths:
+      - "active_trade_monitor.py"
+      - "risk_monitor_routes.py"
+      - "tests/**"
+      - ".github/workflows/test-active-trade-monitor.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install Flask==3.1.0
+      - name: Compile application and risk monitor modules
+        run: python -m py_compile app.py active_trade_monitor.py risk_monitor_routes.py
+      - name: Run risk monitor unit tests
+        run: python -m unittest discover -s tests -v

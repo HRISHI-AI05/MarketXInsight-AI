@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from math import isfinite
+from risk_monitor_routes import create_risk_monitor_blueprint
 from analysis_engine import (
     build_research_report,
     generate_ai_recommendation,
@@ -136,6 +137,7 @@ th{color:var(--muted);font-weight:500}
  <div class="section">WORKSPACE</div>
  <div class="nav active" onclick="showPage('overview',this)">◈ <span>Overview</span></div>
  <div class="nav" onclick="showPage('market',this)">▥ <span>Market Monitor</span></div>
+ <div class="nav" onclick="window.location.href='/risk-monitor'">◉ <span>Active Trade Risk Monitor</span></div>
  <div class="nav" onclick="showPage('fo',this)">⌁ <span>F&O Intelligence</span></div>
  <div class="nav" onclick="showPage('research',this)">✧ <span>AI Research</span></div>
  <div class="section">MANAGEMENT</div>
@@ -921,11 +923,15 @@ def multi_timeframe_live_api():
 def capabilities_api():
     return jsonify({
         "status": "ok",
-        "available": ["market_indices", "historical_candles_api", "live_technical_analysis_from_historical_candles", "multi_timeframe_analysis_from_daily_history", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "telegram_test"],
-        "not_connected": ["streaming_live_candles", "live_option_chain", "live_greeks", "live_fundamentals", "live_news", "IPO_feed", "mutual_fund_feed", "ETF_feed", "bond_NCD_feed", "historical_backtesting"],
-        "note": "Unavailable feeds are not fabricated. Live data integrations require supported provider endpoints and credentials."
+        "available": ["market_indices", "historical_candles_api", "live_technical_analysis_from_historical_candles", "multi_timeframe_analysis_from_daily_history", "technical_research", "fundamental_analysis_from_input", "option_chain_analysis_from_input", "credit_spread_calculator", "options_expiry_payoff", "futures_pnl", "position_risk", "portfolio_exposure", "active_trade_single_instrument_price_risk_checks", "manual_trade_registration_and_history", "browser_best_effort_five_minute_polling", "chatgpt_copy_export", "telegram_test"],
+        "not_connected": ["streaming_live_candles", "automated_chatgpt_push_notifications", "combined_multi_leg_spread_risk", "live_option_chain", "live_greeks", "live_fundamentals", "live_news", "IPO_feed", "mutual_fund_feed", "ETF_feed", "bond_NCD_feed", "historical_backtesting"],
+        "note": "Active Trade Risk Monitor v1 uses Angel One FULL quote timestamps for one instrument per trade. Five-minute browser polling is best effort while the page is open. ChatGPT updates require user-initiated copy/paste. No orders are placed."
     })
 
+
+# Active trade risk routes: protected with RISK_MONITOR_API_KEY.
+# The feature only reads Angel One market data and never calls order APIs.
+app.register_blueprint(create_risk_monitor_blueprint(_angelone_login))
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
