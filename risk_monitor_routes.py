@@ -321,4 +321,18 @@ function copyChatGPT(){
  navigator.clipboard.writeText(text).then(()=>alert('Copied. Paste this into the MarketXInsight ChatGPT conversation.')).catch(()=>alert('Clipboard unavailable; copy the visible latest update manually.'));
 }
 document.getElementById('executedAt').value=new Date().toISOString();
+// One-click login: read token from URL fragment (not sent in HTTP request), store for this tab,
+// then remove it from the browser address bar.
+(function bootstrapPrivateSession(){
+ const marker='#mxi=';
+ if(window.location.hash.startsWith(marker)){
+  const token=decodeURIComponent(window.location.hash.slice(marker.length));
+  if(token){
+   sessionStorage.setItem('mxiRiskKey',token);
+   history.replaceState(null,document.title,window.location.pathname+window.location.search);
+   document.getElementById('connectionStatus').textContent='Secure session established. Connecting…';
+   loadTrades();
+  }
+ }
+})();
 </script></body></html>"""
